@@ -1,0 +1,61 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # VERSION holds the major number; the run number is the minor (1.1, 1.2, 1.3 ...) and the versionCode, so every push is newer than the last.
+      RUN: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools platforms;android-37.2 build-tools;37.0.0"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Version
+        run: echo "VERSION_NAME=$(tr -d '[:space:]' < VERSION).$RUN" >> "$GITHUB_ENV"
+
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ONTIME_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Missing repository secrets ONTIME_KEYSTORE_BASE64 / ONTIME_KEYSTORE_PASSWORD (see README, Signing)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ontime.jks"
+          echo "ONTIME_KEYSTORE=$RUNNER_TEMP/ontime.jks" >> "$GITHUB_ENV"
+
+      - name: Test and build
+        env:
+          ONTIME_KEYSTORE_PASSWORD: ${{ secrets.ONTIME_KEYSTORE_PASSWORD }}
+        run: ./gradlew testDebugUnitTest assembleRelease -PappVersionCode=$RUN -PappVersionName=$VERSION_NAME
+
+      - name: Name the APK
+        run: cp app/build/outputs/apk/release/app-release.apk "OnTime-$VERSION_NAME.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OnTime-${{ env.VERSION_NAME }}
+          path: OnTime-*.apk
+
+      - name: Release
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION_NAME" "OnTime-$VERSION_NAME.apk" --title "OnTime $VERSION_NAME" --generate-notes
