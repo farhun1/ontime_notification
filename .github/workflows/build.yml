@@ -44,7 +44,8 @@ jobs:
       - name: Test and build
         env:
           ONTIME_KEYSTORE_PASSWORD: ${{ secrets.ONTIME_KEYSTORE_PASSWORD }}
-        run: ./gradlew testDebugUnitTest assembleRelease -PappVersionCode=$RUN -PappVersionName=$VERSION_NAME
+        # bash, not ./gradlew: commits from Windows drop the execute bit (exit code 126).
+        run: bash ./gradlew testDebugUnitTest assembleRelease -PappVersionCode=$RUN -PappVersionName=$VERSION_NAME
 
       - name: Name the APK
         run: cp app/build/outputs/apk/release/app-release.apk "OnTime-$VERSION_NAME.apk"
