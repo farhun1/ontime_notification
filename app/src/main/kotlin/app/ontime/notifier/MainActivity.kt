@@ -78,6 +78,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // HyperOS's cleaner (swipe-away, one-key clean) wipes our alarm; opening the app re-arms the keeper.
+        Keeper.schedule(this)
+        // For the "Shizuku stopped" alert.
+        if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2)
         setContent { Theme { App() } }
     }
 }
@@ -280,7 +284,8 @@ private fun App() {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()) {
                         Text("Wake push service every ${interval.toInt()} min", Modifier.weight(1f))
-                        Switch(checked = keeperOn, enabled = ready, onCheckedChange = { on ->
+                        // Not tied to Shizuku: the wake-up itself needs no special rights.
+                        Switch(checked = keeperOn, onCheckedChange = { on ->
                             keeperOn = on
                             prefs.keeperOn = on
                             if (on) {
@@ -296,10 +301,14 @@ private fun App() {
                         if (lastPoke == 0L) "No wake-up yet."
                         else "Last wake-up ${DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(lastPoke))}",
                     )
-                    Hint("While on, OnTime briefly wakes Play services in both spaces at this interval so waiting " +
-                        "notifications get through, and re-applies the fixes every 6 hours because HyperOS resets some " +
-                        "of them. Shorter interval = faster notifications but more battery. It needs Shizuku running; " +
-                        "after a restart nothing happens until you start Shizuku again. Switch it off to stop completely.")
+                    Hint("While on, OnTime briefly wakes Play services at this interval so waiting notifications and " +
+                        "calls get through. A call that arrives while Play services is frozen only gets through at the next " +
+                        "wake-up, so for calls use 1 minute. Wake-ups work without Shizuku. Every 6 hours OnTime also " +
+                        "re-applies the fixes (HyperOS resets some); that part needs Shizuku, and if it's down you get a " +
+                        "\"Shizuku stopped\" notification. Lock OnTime in recents: swiping it away cancels the wake-ups " +
+                        "until you open it again. Switch it off to stop completely.")
+                    Text(if (Keeper.coversOtherSpaces(ctx)) "Wakes the main and the second space."
+                        else "Wakes the main space only. Turn the keeper on (or Apply fixes) once while Shizuku runs to include the second space.")
                     if (prefs.keeperSince > 0) {
                         TextButton(onClick = { prefs.keeperSince = System.currentTimeMillis(); refresh() }) {
                             Text("Restart before/after comparison")
@@ -371,6 +380,9 @@ private fun WhatsAppTab(ready: Boolean) {
     LaunchedEffect(ready) { if (ready) run { "" } }
 
     Panel("Why WhatsApp calls don't ring") {
+        Hint("Most missed calls arrive late: the call reaches WhatsApp only after Play services wakes up, by which time " +
+            "the caller has hung up and you just get \"missed call\". The keeper (Push tab, 1 minute) fixes that, in each " +
+            "space, including the clone in the second space.")
         Hint("WhatsApp rings through its own full-screen call screen, not through the notification sound. HyperOS " +
             "blocks that screen, so a call arrives as a small silent banner and you miss it. This affects every WhatsApp " +
             "on the phone, including the clone in your second space.")

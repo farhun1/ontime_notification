@@ -54,6 +54,7 @@ object Fix {
             done
             for p in ${words(full + self)}; do cmd deviceidle whitelist +${d}p; done
             cmd appops set --user 0 $self SCHEDULE_EXACT_ALARM allow
+            pm grant $self android.permission.INTERACT_ACROSS_USERS
             """.trimIndent()
         )
     }
@@ -85,11 +86,17 @@ object Fix {
     suspend fun applyIfStale(c: Context) {
         val prefs = Prefs(c)
         if (System.currentTimeMillis() - prefs.lastFix < 6 * 3_600_000L) return
+        // Shizuku down: not counted as done (retried next tick) and the user is told; the wake-ups don't need it.
+        if (!shizukuUp()) { Keeper.shizukuAlert(c, down = true); return }
+        Keeper.shizukuAlert(c, down = false)
         prefs.lastFix = System.currentTimeMillis() // set first: a failed run must not retry on every tick
         val all = fcmPackages()
         apply(c, all, all.filter { it in prefs.full })
         if (prefs.whatsAppFix) WhatsApp.fix(c)
     }
+
+    /** Shell.run waits for the binder a cold-started process gets a moment late, then throws if Shizuku is down. */
+    private suspend fun shizukuUp() = try { Shell.run("true"); true } catch (_: IllegalStateException) { false }
 
     /** Puts every recorded setting back and stops everything that would re-apply a fix. */
     suspend fun undoAll(c: Context): Int {

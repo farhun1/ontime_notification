@@ -9,7 +9,7 @@ class Prefs(c: Context) {
         get() = sp.getBoolean("keeperOn", false)
         set(v) = sp.edit().putBoolean("keeperOn", v).apply()
     var intervalMin: Int
-        get() = sp.getInt("intervalMin", 3)
+        get() = sp.getInt("intervalMin", 1) // 1 min: a call waits at most this long for Play services to wake
         set(v) = sp.edit().putInt("intervalMin", v.coerceIn(1, 15)).apply()
     /** Epoch ms when the keeper was last switched on; splits "before" and "with keeper" stats. */
     var keeperSince: Long
