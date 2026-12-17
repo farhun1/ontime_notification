@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -117,8 +118,24 @@ private fun App() {
     var busy by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
     var keeperOn by remember { mutableStateOf(prefs.keeperOn) }
-    var interval by remember { mutableFloatStateOf(prefs.intervalMin.toFloat()) }
+    var intervalStep by remember { mutableFloatStateOf(Prefs.STEPS.indexOf(prefs.intervalSec).toFloat()) }
+    var alarmClock by remember { mutableStateOf(prefs.alarmClock) }
     var lastPoke by remember { mutableStateOf(prefs.lastPoke) }
+    var lastWatchdog by remember { mutableStateOf(prefs.lastWatchdog) }
+    var pokeError by remember { mutableStateOf(prefs.pokeError) }
+    var applyError by remember { mutableStateOf(prefs.applyError) }
+    var canExact by remember { mutableStateOf(Keeper.canExact(ctx)) }
+    // The receiver updates these in the background, and the exact-alarm access is granted in Settings: re-read on return.
+    LifecycleResumeEffect(Unit) {
+        lastPoke = prefs.lastPoke
+        lastWatchdog = prefs.lastWatchdog
+        pokeError = prefs.pokeError
+        applyError = prefs.applyError
+        val was = canExact
+        canExact = Keeper.canExact(ctx)
+        if (canExact != was) Keeper.schedule(ctx)
+        onPauseOrDispose {}
+    }
     var recorded by remember { mutableIntStateOf(Undo.load(ctx).size) }
     var confirmUndo by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(0) }
@@ -151,6 +168,8 @@ private fun App() {
             val all = apps.map { it.pkg }
             Fix.apply(ctx, all, all.filter { it in full })
             prefs.lastFix = System.currentTimeMillis()
+            prefs.applyError = null
+            applyError = null
             note = "Applied: autostart for all ${all.size} apps, full fix for ${all.count { it in full }}."
         } catch (e: Exception) {
             note = "Apply failed: ${e.message}"
@@ -245,13 +264,13 @@ private fun App() {
                     Panel("Push health") {
                         h.users.forEach { u ->
                             val name = if (u.user == 0) "Main space" else "Second space"
-                            Text("$name: Play services frozen ${u.all.frozenSec / 60} min, longest ${u.all.longestSec / 60} min (${u.all.freezes} freezes)")
+                            Text("$name: Play services frozen ${dur(u.all.frozenSec)}, longest ${dur(u.all.longestSec)} (${u.all.freezes} freezes)")
                         }
                         Hint("Frozen: total time HyperOS kept Play services frozen, over the history it keeps (roughly " +
                             "the last 12–14 hours). While frozen, no notification can arrive. Longest: the longest single " +
                             "wait. Each space (main and second space) has its own Play services.")
                         h.users.firstOrNull()?.takeIf { it.before != null }?.let { u ->
-                            Text("Before keeper: longest ${u.before!!.longestSec / 60} min. With keeper: longest ${u.withKeeper!!.longestSec / 60} min.")
+                            Text("Before keeper: longest ${dur(u.before!!.longestSec)}. With keeper: longest ${dur(u.withKeeper!!.longestSec)}.")
                             Hint("Compares the main space before and after you switched the keeper on. With the keeper " +
                                 "working, the longest freeze should stay near the keeper interval.")
                         }
@@ -283,7 +302,7 @@ private fun App() {
                 Panel("Keeper") {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()) {
-                        Text("Wake push service every ${interval.toInt()} min", Modifier.weight(1f))
+                        Text("Wake push service every ${Prefs.label(Prefs.STEPS[intervalStep.toInt()])}", Modifier.weight(1f))
                         // Not tied to Shizuku: the wake-up itself needs no special rights.
                         Switch(checked = keeperOn, onCheckedChange = { on ->
                             keeperOn = on
@@ -295,15 +314,35 @@ private fun App() {
                             Keeper.schedule(ctx)
                         })
                     }
-                    Slider(value = interval, onValueChange = { interval = it }, valueRange = 1f..15f, steps = 13,
-                        onValueChangeFinished = { prefs.intervalMin = interval.toInt(); Keeper.schedule(ctx) })
-                    Text(
-                        if (lastPoke == 0L) "No wake-up yet."
-                        else "Last wake-up ${DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(lastPoke))}",
-                    )
+                    Slider(value = intervalStep, onValueChange = { intervalStep = it }, valueRange = 0f..(Prefs.STEPS.size - 1).toFloat(),
+                        steps = Prefs.STEPS.size - 2,
+                        onValueChangeFinished = { prefs.intervalSec = Prefs.STEPS[intervalStep.toInt()]; Keeper.schedule(ctx) })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text("Keep waking while the phone idles (Doze)", Modifier.weight(1f))
+                        Switch(checked = alarmClock, onCheckedChange = { alarmClock = it; prefs.alarmClock = it; Keeper.schedule(ctx) })
+                    }
+                    Hint("On: wake-ups use alarm-clock alarms, which Android doesn't slow down while the phone idles. " +
+                        "Without it a wake-up can slip to 4-15 minutes after the phone has been still for a while, " +
+                        "and a call rings for under a minute. Cost: an alarm icon in the status bar, and the lock screen, " +
+                        "clock widgets and watches show OnTime's wake-up as your \"next alarm\" instead of your real " +
+                        "one. Your real alarms still ring.")
+                    if (!canExact) {
+                        Text("Exact alarms are not allowed, so wake-ups can be minutes late and calls still get missed.",
+                            color = MaterialTheme.colorScheme.error)
+                        FilledTonalButton(onClick = {
+                            ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
+                        }) { Text("Allow alarms & reminders") }
+                    }
+                    val time = DateFormat.getTimeInstance(DateFormat.MEDIUM)
+                    Text(if (lastPoke == 0L) "No wake-up yet." else "Last wake-up ${time.format(Date(lastPoke))}")
+                    if (lastWatchdog > 0) Text("Backup alarm last had to step in ${DateFormat.getDateTimeInstance(
+                        DateFormat.SHORT, DateFormat.SHORT).format(Date(lastWatchdog))} (the main alarm was dropped or very late)")
+                    pokeError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    applyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Hint("While on, OnTime briefly wakes Play services at this interval so waiting notifications and " +
                         "calls get through. A call that arrives while Play services is frozen only gets through at the next " +
-                        "wake-up, so for calls use 1 minute. Wake-ups work without Shizuku. Every 6 hours OnTime also " +
+                        "wake-up, so for calls use 1 minute or less. Wake-ups work without Shizuku. Every 6 hours OnTime also " +
                         "re-applies the fixes (HyperOS resets some); that part needs Shizuku, and if it's down you get a " +
                         "\"Shizuku stopped\" notification. Lock OnTime in recents: swiping it away cancels the wake-ups " +
                         "until you open it again. Switch it off to stop completely.")

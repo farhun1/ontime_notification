@@ -3,6 +3,9 @@ package app.ontime.notifier
 import java.time.Duration
 import java.time.LocalDateTime
 
+/** Seconds as "45 s" below 2 min, else whole minutes: with the keeper working most freezes are under a minute. */
+fun dur(sec: Long) = if (sec < 120) "$sec s" else "${sec / 60} min"
+
 data class FreezeStats(val freezes: Int, val frozenSec: Long, val longestSec: Long)
 data class Gcm(val connected: Boolean, val connects: Int?, val heartbeatSec: Int?)
 

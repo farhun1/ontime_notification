@@ -3,6 +3,7 @@ package app.ontime.notifier
 import android.content.pm.PackageManager
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import moe.shizuku.server.IShizukuService
@@ -28,9 +29,11 @@ object Shell {
         check(state() == ShizukuState.Ready) { "Shizuku not ready: ${state()}" }
         val p = IShizukuService.Stub.asInterface(Shizuku.getBinder())
             .newProcess(arrayOf("sh", "-c", "{\n$cmd\n} 2>&1"), null, null)
+        // readText() blocks and ignores coroutine cancellation, so read in a child and kill the process when the
+        // caller is cancelled (job stopped, timeout): that closes the pipe and the read returns.
+        val out = async { ParcelFileDescriptor.AutoCloseInputStream(p.inputStream).bufferedReader().use { it.readText() } }
         try {
-            ParcelFileDescriptor.AutoCloseInputStream(p.inputStream).bufferedReader().use { it.readText() }
-                .also { p.waitFor() }
+            out.await().also { p.waitFor() }
         } finally {
             p.destroy()
         }

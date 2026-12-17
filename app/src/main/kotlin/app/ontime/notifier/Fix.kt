@@ -82,18 +82,39 @@ object Fix {
             .map { it.substringBefore(' ') }.toSet()
     }
 
-    /** HyperOS resets autostart over time, so the keeper re-applies everything every 6 h. */
-    suspend fun applyIfStale(c: Context) {
+    /**
+     * HyperOS resets autostart over time, so the keeper re-applies everything every 6 h. Cheap and synchronous, so the
+     * alarm receiver can call it on every tick: false while the last success is fresh or an attempt is backing off.
+     */
+    fun isDue(c: Context): Boolean {
         val prefs = Prefs(c)
-        if (System.currentTimeMillis() - prefs.lastFix < 6 * 3_600_000L) return
-        // Shizuku down: not counted as done (retried next tick) and the user is told; the wake-ups don't need it.
-        if (!shizukuUp()) { Keeper.shizukuAlert(c, down = true); return }
+        val now = System.currentTimeMillis()
+        return now - prefs.lastFix >= STALE_MS && now >= prefs.retryAfter
+    }
+
+    /**
+     * The 6 h re-apply, run by [ReapplyJob]. [Prefs.retryAfter] is pushed out before anything else, so it doubles as an
+     * in-flight guard (later ticks don't start a second run) and as the backoff when the run fails, times out, finds
+     * Shizuku down, or the process dies halfway. [Prefs.lastFix] moves only on success.
+     */
+    suspend fun reapply(c: Context) {
+        val prefs = Prefs(c)
+        prefs.retryAfter = System.currentTimeMillis() + RETRY_MS
+        if (!shizukuUp()) {
+            Keeper.shizukuAlert(c, down = true)
+            prefs.applyError = "Shizuku isn't running, so autostart and the call fix can't be re-checked"
+            return
+        }
         Keeper.shizukuAlert(c, down = false)
-        prefs.lastFix = System.currentTimeMillis() // set first: a failed run must not retry on every tick
         val all = fcmPackages()
         apply(c, all, all.filter { it in prefs.full })
         if (prefs.whatsAppFix) WhatsApp.fix(c)
+        prefs.lastFix = System.currentTimeMillis()
+        prefs.applyError = null
     }
+
+    private const val STALE_MS = 6 * 3_600_000L
+    private const val RETRY_MS = 15 * 60_000L
 
     /** Shell.run waits for the binder a cold-started process gets a moment late, then throws if Shizuku is down. */
     private suspend fun shizukuUp() = try { Shell.run("true"); true } catch (_: IllegalStateException) { false }

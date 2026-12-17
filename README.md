@@ -15,7 +15,7 @@ On HyperOS, messages often arrive late and calls (WhatsApp in particular) show u
 
 ## What OnTime does
 
-- **Keeper:** an exact alarm sends Play services a small broadcast every 1–15 minutes (default 1). That thaws it, so waiting messages and calls are delivered. This needs **no Shizuku**. It wakes the main space and the second space from a single install.
+- **Keeper:** an alarm-clock alarm (not slowed by Doze) sends Play services a small broadcast every 30 seconds to 15 minutes (default 1 minute), re-armed before each run, with a watchdog alarm that restarts it if it ever dies. That thaws it, so waiting messages and calls are delivered. This needs **no Shizuku**. It wakes the main space and the second space from a single install.
 - **Apply fixes** (through Shizuku): allows autostart for every app that receives pushes. Apps you tick also get the full fix: background allowed, doze exempt and active standby bucket. Both spaces are covered. The keeper re-applies these every 6 hours, because HyperOS resets some of them.
 - **WhatsApp OnTime tab:** shows, for each WhatsApp in each space, whether the call-screen permissions are allowed. **Fix calls** allows them.
 - **Push health:** how long Play services was frozen in each space, the longest freeze, the state of Google's push connection, and the number of pushes HyperOS dropped.
@@ -34,6 +34,7 @@ After that, Shizuku is only needed to re-apply settings every 6 hours. Shizuku s
 
 - The keeper is a workaround, not a cure. A call that arrives between two wake-ups waits up to one interval before it rings.
 - Waking every minute costs some battery. The interval is adjustable.
+- The default alarm-clock wake-ups show an alarm icon, and the lock screen, clock widgets and watches show OnTime's next wake-up instead of your real next alarm (your alarms still ring). Switch "Keep waking while the phone idles" off to avoid that, at the cost of late wake-ups in Doze.
 - Made and tested on one HyperOS phone. Other Xiaomi phones should behave the same. On other brands, only the autostart, background and doze fixes apply.
 
 ## Build
